@@ -7,6 +7,7 @@ use crate::processor::models::serialize::token_serializable::convert_to_serializ
 use pump_interface::instructions::PumpProgramIx;
 use spl_token::instruction::TokenInstruction;
 use crate::TransactionProcessor;
+use inflector::Inflector;
 
 impl TransactionProcessor{
     pub fn decode_instructions(
@@ -45,6 +46,12 @@ impl TransactionProcessor{
             }
         } else if instruction.instruction.program_id == self.token_program_id {
             self.decode_token_instruction(instruction)
+        } else if instruction.instruction.program_id == self.token_2022_program_id {
+            // Token-2022 instructions may have different format, try to decode but don't error
+            match self.decode_token_instruction(instruction) {
+                Ok(result) => Ok(result),
+                Err(_) => Ok(None), // Silently skip Token-2022 instructions we can't decode
+            }
         } else {
             Ok(None)
         }
@@ -56,16 +63,21 @@ impl TransactionProcessor{
     ) -> anyhow::Result<Option<DecodedInstruction>> {
         match PumpProgramIx::deserialize(&instruction.instruction.data) {
             Ok(decoded_ix) => {
+                let ix_name = decoded_ix.name().to_string();
+                // IDL uses snake_case (create_v2), enum uses PascalCase (CreateV2)
+                // Convert to snake_case for IDL lookup
+                let idl_name = ix_name.to_snake_case();
+                
                 let mapped_accounts = self.pumpfun_idl.map_accounts(
                     &instruction.instruction.accounts,
-                    &decoded_ix.name().to_string(),
+                    &idl_name,
                 )?;
 
                 let data = serde_json::to_value(&decoded_ix)
                     .map_err(|e| anyhow::anyhow!("Failed to serialize ix data: {:?}", e))?;
 
                 Ok(Some(DecodedInstruction {
-                    name: decoded_ix.name().to_string(),
+                    name: ix_name, // Keep camelCase for downstream parsing
                     accounts: mapped_accounts,
                     data,
                     program_id: instruction.instruction.program_id,
@@ -104,7 +116,7 @@ impl TransactionProcessor{
                 }))
             }
             Err(_) => {
-                log::error!("Failed to decode token instruction");
+                // Token instructions we can't decode are silently skipped
                 Ok(None)
             }
         }

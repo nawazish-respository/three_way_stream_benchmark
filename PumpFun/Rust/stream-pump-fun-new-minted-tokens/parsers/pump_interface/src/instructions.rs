@@ -23,6 +23,7 @@ pub enum PumpProgramIx {
     CloseUserVolumeAccumulator,
     CollectCreatorFee,
     Create(CreateIxArgs),
+    CreateV2(CreateV2IxArgs),
     ExtendAccount,
     InitUserVolumeAccumulator,
     Initialize,
@@ -52,6 +53,7 @@ impl PumpProgramIx {
             CLOSE_USER_VOLUME_ACCUMULATOR_IX_DISCM => Ok(Self::CloseUserVolumeAccumulator),
             COLLECT_CREATOR_FEE_IX_DISCM => Ok(Self::CollectCreatorFee),
             CREATE_IX_DISCM => Ok(Self::Create(CreateIxArgs::deserialize(&mut reader)?)),
+            CREATE_V2_IX_DISCM => Ok(Self::CreateV2(CreateV2IxArgs::deserialize(&mut reader)?)),
             EXTEND_ACCOUNT_IX_DISCM => Ok(Self::ExtendAccount),
             INIT_USER_VOLUME_ACCUMULATOR_IX_DISCM => Ok(Self::InitUserVolumeAccumulator),
             INITIALIZE_IX_DISCM => Ok(Self::Initialize),
@@ -95,6 +97,10 @@ impl PumpProgramIx {
             Self::CollectCreatorFee => writer.write_all(&COLLECT_CREATOR_FEE_IX_DISCM),
             Self::Create(args) => {
                 writer.write_all(&CREATE_IX_DISCM)?;
+                args.serialize(&mut writer)
+            }
+            Self::CreateV2(args) => {
+                writer.write_all(&CREATE_V2_IX_DISCM)?;
                 args.serialize(&mut writer)
             }
             Self::ExtendAccount => writer.write_all(&EXTEND_ACCOUNT_IX_DISCM),
@@ -2293,6 +2299,8 @@ for CreateAccounts<'me, 'info> {
     }
 }
 pub const CREATE_IX_DISCM: [u8; 8] = [24,30,200,40,5,28,7,119];
+pub const CREATE_V2_IX_DISCM: [u8; 8] = [214,144,76,236,95,139,49,180];
+
 #[derive(BorshDeserialize, BorshSerialize, Clone, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CreateIxArgs {
@@ -2300,6 +2308,16 @@ pub struct CreateIxArgs {
     pub symbol: String,
     pub uri: String,
     pub creator: Pubkey,
+}
+
+#[derive(BorshDeserialize, BorshSerialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct CreateV2IxArgs {
+    pub name: String,
+    pub symbol: String,
+    pub uri: String,
+    pub creator: Pubkey,
+    pub is_mayhem_mode: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct CreateIxData(pub CreateIxArgs);

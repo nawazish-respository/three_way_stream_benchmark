@@ -1,21 +1,26 @@
-# RabbitStream Examples
+# 3-Way Stream Benchmark: RabbitStream vs Yellowstone vs PumpPortal
 
-This repository demonstrates how to use **RabbitStream** to stream Solana transactions in real-time. It includes examples for detecting newly minted tokens, monitoring transaction latency, and comparing with Yellowstone Geyser streams.
+This repository benchmarks **3 different Solana transaction streaming sources** for detecting PumpFun token creation events:
 
----
+1. **Shyft RabbitStream** - Shyft's optimized transaction stream
+2. **Yellowstone Geyser gRPC** - Direct Solana validator gRPC stream  
+3. **PumpPortal WebSocket** - PumpPortal's specialized PumpFun event stream (via Unix socket)
 
-## What is RabbitStream 🐇?
+## Key Features
 
-**RabbitStream** is a fast, Solana-focused transaction streamer similar to **Yellowstone Geyser gRPC**, but with some key differences:
+- **Token-2022 Support** - Detects both legacy and Token-2022 mints (`create` and `create_v2`)
+- **3-Way Latency Comparison** - Shows which stream detects tokens first
+- **Proper Cleanup** - Kills Unix socket connections on exit (no zombie processes)
+- **Real-time Detection** - Millisecond-level latency tracking
 
-- **Speed:** Faster transaction updates compared to Yellowstone Geyser.  
-- **Transaction-only:** Provides transaction data only, without full transaction metadata.  
-- **gRPC Style:** Uses a gRPC-based subscription model for real-time streaming.  
+## Architecture
 
-RabbitStream is ideal for applications that need low-latency transaction monitoring, such as DeFi dashboards, arbitrage bots, or token analytics tools.
+### Stream Sources
 
----
+1. **RabbitStream/Yellowstone**: Connect via gRPC, parse transactions, extract PumpFun create instructions
+2. **PumpPortal**: Reads from Unix socket `/tmp/pumpfun_events.sock`, filters `txtype:"create"` events
 
+### Data Flow
 ## Included Examples
 
 ### 1. Stream Pump.fun New Minted Tokens

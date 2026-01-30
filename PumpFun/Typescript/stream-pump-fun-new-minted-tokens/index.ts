@@ -22,6 +22,20 @@ const TIMEOUT_MS = parseInt(process.env.TIMEOUT || "60") * 1000;
 const PUMP_FUN_PROGRAM_ID = new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
 const PUMP_FUN_PROGRAM_ID_STRING = PUMP_FUN_PROGRAM_ID.toBase58();
 
+// Token Program IDs
+const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+
+// Instruction discriminators for create instructions
+const CREATE_DISCRIMINATOR = Buffer.from([24, 30, 200, 40, 5, 28, 7, 119]);      // Legacy create
+const CREATE_V2_DISCRIMINATOR = Buffer.from([214, 144, 76, 236, 95, 139, 49, 180]); // Token-2022 create_v2
+
+// Helper to check if instruction data starts with a discriminator
+function matchesDiscriminator(data: Buffer | Uint8Array, discriminator: Buffer): boolean {
+  if (data.length < 8) return false;
+  return Buffer.from(data.slice(0, 8)).equals(discriminator);
+}
+
 const GRPC_URL = process.env.GRPC_URL!;
 const RABBIT_STREAM_URL = process.env.RABBIT_STREAM_URL!;
 
@@ -105,26 +119,75 @@ async function subscribeAndDetect(client: Client, endpoint: string) {
       if (stopAllStreams || !data?.transaction) return;
 
       const txn = TXN_FORMATTER.formTransactionFromJson(data.transaction, Date.now());
-      const parsedTxn = decodePumpFunTxn(txn);
-      if (!parsedTxn) return;
+      
+      // First try: Check raw instruction data for create/createV2 discriminators
+      // This works even if the IDL parser doesn't know about create_v2
+      const message = txn.transaction.message;
+      const accountKeys = message.staticAccountKeys || [];
+      const compiledIxs = message.compiledInstructions || [];
+      
+      let foundCreateIx = false;
+      let mintAddress: string | null = null;
+      let isToken2022 = false;
+      
+      for (const ix of compiledIxs) {
+        const programId = accountKeys[ix.programIdIndex]?.toBase58();
+        if (programId !== PUMP_FUN_PROGRAM_ID_STRING) continue;
+        
+        const ixData = Buffer.from(ix.data);
+        if (matchesDiscriminator(ixData, CREATE_DISCRIMINATOR)) {
+          foundCreateIx = true;
+          isToken2022 = false;
+          // First account is mint for create instruction
+          mintAddress = accountKeys[ix.accountKeyIndexes[0]]?.toBase58();
+          break;
+        } else if (matchesDiscriminator(ixData, CREATE_V2_DISCRIMINATOR)) {
+          foundCreateIx = true;
+          isToken2022 = true;
+          // First account is mint for create_v2 instruction
+          mintAddress = accountKeys[ix.accountKeyIndexes[0]]?.toBase58();
+          break;
+        }
+      }
+      
+      // Also check inner instructions if not found in top-level
+      if (!foundCreateIx && txn.meta?.innerInstructions) {
+        const loadedWritable = txn.meta.loadedAddresses?.writable || [];
+        const loadedReadonly = txn.meta.loadedAddresses?.readonly || [];
+        const allKeys = [...accountKeys, ...loadedWritable, ...loadedReadonly];
+        
+        for (const innerGroup of txn.meta.innerInstructions) {
+          for (const innerIx of innerGroup.instructions) {
+            const programId = allKeys[innerIx.programIdIndex]?.toBase58?.() || allKeys[innerIx.programIdIndex]?.toString();
+            if (programId !== PUMP_FUN_PROGRAM_ID_STRING) continue;
+            
+            const ixData = Buffer.from(innerIx.data);
+            if (matchesDiscriminator(ixData, CREATE_DISCRIMINATOR)) {
+              foundCreateIx = true;
+              isToken2022 = false;
+              mintAddress = allKeys[innerIx.accounts[0]]?.toBase58?.() || allKeys[innerIx.accounts[0]]?.toString();
+              break;
+            } else if (matchesDiscriminator(ixData, CREATE_V2_DISCRIMINATOR)) {
+              foundCreateIx = true;
+              isToken2022 = true;
+              mintAddress = allKeys[innerIx.accounts[0]]?.toBase58?.() || allKeys[innerIx.accounts[0]]?.toString();
+              break;
+            }
+          }
+          if (foundCreateIx) break;
+        }
+      }
+      
+      if (!foundCreateIx || !mintAddress) return;
 
-      const pumpfunParsedTxn: any = pumpFunParsedTransaction(parsedTxn, txn);
-      if (!pumpfunParsedTxn) return;
-
-      const requiredIx = pumpfunParsedTxn.meta.innerInstructions.find(
-        (ix: any) => ix.programId === PUMP_FUN_PROGRAM_ID_STRING && ix.name === "create"
-      );
-
-      if (!requiredIx) return;
-
-      const token = requiredIx.accounts[0].pubkey.toString();
       const detectedAt = Date.now();
       const signature = txn.transaction.signatures[0];
+      const tokenType = isToken2022 ? "Token2022" : "Legacy";
 
-      if (!tokenMap.has(token)) tokenMap.set(token, { token, detections: [] });
-      tokenMap.get(token)!.detections.push({ endpoint, detectedAt, signature });
+      if (!tokenMap.has(mintAddress)) tokenMap.set(mintAddress, { token: mintAddress, detections: [] });
+      tokenMap.get(mintAddress)!.detections.push({ endpoint, detectedAt, signature });
 
-      console.log(`[${endpoint}] Detected token ${token} at ${new Date(detectedAt).toISOString()}`);
+      console.log(`[${endpoint}] Detected ${tokenType} token ${mintAddress} at ${new Date(detectedAt).toISOString()}`);
     });
 
     stream.on("error", reject);

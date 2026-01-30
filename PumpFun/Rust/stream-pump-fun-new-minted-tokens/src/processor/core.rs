@@ -17,6 +17,7 @@ use {
 use crate::processor::models::mapper::instruction::Idl;
 use crate::PUMPFUN_PROGRAM_ID;
 use crate::TOKEN_PROGRAM_ID;
+use crate::TOKEN_2022_PROGRAM_ID;
 use spl_token::instruction::TokenInstruction;
 use crate::ParsedConfirmedTransactionWithStatusMeta;
 
@@ -26,6 +27,7 @@ pub struct TransactionProcessor {
     pub token_idl: Idl,
     pub pumpfun_program_id: Pubkey,
     pub token_program_id: Pubkey,
+    pub token_2022_program_id: Pubkey,
 }
 
 impl TransactionProcessor {
@@ -40,6 +42,7 @@ impl TransactionProcessor {
             token_idl: serde_json::from_str(&token_idl_json)?,
             pumpfun_program_id: Pubkey::from_str(PUMPFUN_PROGRAM_ID)?,
             token_program_id: Pubkey::from_str(TOKEN_PROGRAM_ID)?,
+            token_2022_program_id: Pubkey::from_str(TOKEN_2022_PROGRAM_ID)?,
         })
     }
 
